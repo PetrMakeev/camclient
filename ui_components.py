@@ -9,6 +9,9 @@ import logging  # Добавлен для логирования
 import time
 import json
 
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.common.by import By
 import webbrowser  # Добавлен импорт для работы с браузером
 from auth import ChangePasswordWindow
 
@@ -142,7 +145,6 @@ class CellFrame(tk.Frame):
             self.photo = self.winfo_toplevel().nocam_photo
             self.image_label.config(image=self.photo)
         else:
-            subdirectory = "resource"
             self.name_label.config(text=self.cam["street"])
             self.photo = self.winfo_toplevel().noconnect_photo
             self.image_label.config(image=self.photo)
@@ -245,185 +247,86 @@ def clean_config_data(self):
     lost_cams = [cam for cam in config["cams"] if cam["link"] not in all_used_links]
     if lost_cams:
         logger.info(f"[{time.strftime('%H:%M:%S')}] Found {len(lost_cams)} lost cameras. Adding to groups.")
-        current_group = next((g for g in groups if g.get("current", False)), groups[0] if groups else None)
         for cam in lost_cams:
+            link = cam["link"]
             added = False
-            for group in groups:
-                grid = group.get("grid", [None] * 9)
-                if None in grid:
-                    free_index = grid.index(None)
-                    grid[free_index] = cam["link"]
-                    group["grid"] = compact_grid(self, grid)
-                    added = True
-                    break
-            if not added:
+            added_group_name = None
+            current_group = next((g for g in groups if g.get("current", False)), None)
+            
+            if not groups:
                 new_group_name = f"Новая группа {time.strftime('%Y-%m-%d')}"
                 new_group = {
                     "name": new_group_name,
-                    "grid": [cam["link"]] + [None] * 8,
-                    "current": False
+                    "grid": [link] + [None] * 8,
+                    "current": True
                 }
                 groups.append(new_group)
-                logger.info(f"[{time.strftime('%H:%M:%S')}] Created new group '{new_group_name}' for lost camera '{cam['street']}'")
-
-    # Сохранение очищенной конфигурации
+                added = True
+                added_group_name = new_group_name
+                logger.info(f"[{time.strftime('%H:%M:%S')}] Created first group '{new_group_name}' for lost camera: {cam['street']}")
+            else:
+                if current_group:
+                    grid = current_group.get("grid", [None] * 9)
+                    if None in grid:
+                        free_index = grid.index(None)
+                        grid[free_index] = link
+                        current_group["grid"] = [x for x in grid if x is not None] + [None] * (9 - len([x for x in grid if x is not None]))
+                        added = True
+                        added_group_name = current_group["name"]
+                        logger.info(f"[{time.strftime('%H:%M:%S')}] Added lost camera '{cam['street']}' to current group '{added_group_name}'")
+                
+                if not added:
+                    for group in groups:
+                        if group == current_group:
+                            continue
+                        grid = group.get("grid", [None] * 9)
+                        if None in grid:
+                            free_index = grid.index(None)
+                            grid[free_index] = link
+                            group["grid"] = [x for x in grid if x is not None] + [None] * (9 - len([x for x in grid if x is not None]))
+                            added = True
+                            added_group_name = group["name"]
+                            logger.info(f"[{time.strftime('%H:%M:%S')}] Added lost camera '{cam['street']}' to group '{added_group_name}'")
+                            break
+                
+                if not added:
+                    new_group_name = f"Новая группа {time.strftime('%Y-%m-%d')}"
+                    new_group = {
+                        "name": new_group_name,
+                        "grid": [link] + [None] * 8,
+                        "current": False
+                    }
+                    groups.append(new_group)
+                    added = True
+                    added_group_name = new_group_name
+                    logger.info(f"[{time.strftime('%H:%M:%S')}] Created new group '{new_group_name}' for lost camera: {cam['street']}")
+    
     config["groups"] = groups
-    with open("config.json", "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
-    logger.info(f"[{time.strftime('%H:%M:%S')}] Config cleaned and saved.")
+    # Сохранение очищенной конфигурации
+    try:
+        with open("config.json", "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        logger.info(f"[{time.strftime('%H:%M:%S')}] Cleaned config saved to config.json.")
+    except Exception as e:
+        logger.error(f"[{time.strftime('%H:%M:%S')}] Error saving cleaned config: {str(e)}")
+    
+    return config
 
+
+# упаковка грида
 def compact_grid(self, grid):
-    """Компактизация грида: перемещение None в конец"""
     non_none = [x for x in grid if x is not None]
     return non_none + [None] * (9 - len(non_none))
 
-# UI рендер (основной интерфейс)
-def ui_main_render(self):
-    self.title("Просмотр камер Уфанет")
-    self.font = Font(family="Arial", size=11)
-    
-    # Размеры
-    screen_width = self.winfo_screenwidth()
-    screen_height = self.winfo_screenheight()
-    window_width = screen_width - 100
-    window_height = screen_height - 100
-    x = (screen_width - window_width) // 2
-    y = (screen_height - window_height) // 2
-    self.geometry(f"{window_width}x{window_height}+{x}+{y}")
-    
-    # Инициализация переменных
-    self.groups = self.config.get("groups", [])
-    self.cams = self.config.get("cams", [])
-    self.period = self.config.get("period", 1) * 1000
-    self.original_period = self.period  # Для восстановления после замедления
-    self.update_frames_id = None
-    self.resize_id = None
-    self.tooltip = None
-    self.tooltip_texts = {}
-    self.selected_camera = None
-    self.modal_window = None
-    self.modal_cell_index = None
-    self.full_update = True
-    self.modal_image_label = None
-    self.modal_image_size = None
-    self.original_pil_images = [None] * 9
-    self.cell_width = (window_width - 10 - 300) // 3
-    self.cell_height = (window_height - 15) // 3
-    self.prev_cell_width = self.cell_width
-    self.prev_cell_height = self.cell_height
-    
-    # Основной фрейм
-    self.main_frame = tk.Frame(self)
-    self.main_frame.pack(expand=True, fill=tk.BOTH)
-    
-    # Левый фрейм для дерева и кнопок
-    self.left_frame = tk.Frame(self.main_frame, width=300)
-    self.left_frame.pack(side=tk.LEFT, fill=tk.Y, padx=5, pady=5)
-    
-    # Верхний фрейм для кнопок над деревом
-    self.top_frame = tk.Frame(self.left_frame)
-    self.top_frame.pack(fill=tk.X, pady=5)
-    
-    # Кнопки над деревом
-    self.add_camera_button = Button(self.top_frame, text="+ Камера", font=self.font, command=lambda: add_camera(self), width=10)
-    self.add_camera_button.pack(side=tk.LEFT, padx=2)
-    self.add_camera_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'add_camera'))
-    self.add_camera_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['add_camera'] = 'Добавить новую камеру'
-    
-    self.edit_camera_button = Button(self.top_frame, text="Изменить", font=self.font, command=lambda: edit_camera(self), width=10, state=tk.DISABLED)
-    self.edit_camera_button.pack(side=tk.LEFT, padx=2)
-    self.edit_camera_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'edit_camera'))
-    self.edit_camera_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['edit_camera'] = 'Изменить выбранную камеру'
-    
-    self.delete_camera_button = Button(self.top_frame, text="Удалить", font=self.font, command=lambda: delete_camera(self), width=10, state=tk.DISABLED)
-    self.delete_camera_button.pack(side=tk.LEFT, padx=2)
-    self.delete_camera_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'delete_camera'))
-    self.delete_camera_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['delete_camera'] = 'Удалить выбранную камеру'
-    
-    # Дерево
-    self.tree = ttk.Treeview(self.left_frame, columns=("street"), show="tree", height=20)
-    self.tree.pack(expand=True, fill=tk.BOTH, pady=5)
-    self.tree.bind("<<TreeviewSelect>>", lambda event: self.on_tree_select(event))
-    
-    # Кнопка под деревом
-    self.edit_structure_button = Button(self.left_frame, text="Изменить группу", font=self.font, command=lambda: edit_group(self), width=20)
-    self.edit_structure_button.pack(pady=5)
-    self.edit_structure_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'edit_structure'))
-    self.edit_structure_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['edit_structure'] = 'Изменить название текущей группы'
-    
-    # Правый фрейм для камер
-    self.right_frame = tk.Frame(self.main_frame)
-    self.right_frame.pack(side=tk.LEFT, expand=True, fill=tk.BOTH, padx=5, pady=5)
-    
-    # Фрейм для сетки камер
-    self.camera_frame = tk.Frame(self.right_frame)
-    self.camera_frame.pack(expand=True, fill=tk.BOTH)
-    
-    # Нижний фрейм для кнопок
-    self.bottom_frame = tk.Frame(self.right_frame)
-    self.bottom_frame.pack(fill=tk.X, pady=5)
-    
-    # Кнопки внизу
-    self.change_password_button = Button(self.bottom_frame, text="Смена пароля", font=self.font, command=self._open_password_window, width=15)
-    self.change_password_button.pack(side=tk.LEFT, padx=5)
-    self.change_password_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'change_password'))
-    self.change_password_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['change_password'] = 'Смена паролей'
-    
-    self.clean_config_button = Button(self.bottom_frame, text="Очистить конфиг", font=self.font, command=lambda: clean_config_data(self), width=15)
-    self.clean_config_button.pack(side=tk.LEFT, padx=5)
-    self.clean_config_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'clean_config'))
-    self.clean_config_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['clean_config'] = 'Очистить конфиг (удалить дубликаты, недействительные ссылки и пустые группы)'
-    
-    self.open_map_button = Button(self.bottom_frame, text="Открыть карту", font=self.font, command=open_ufanet_map, width=15)
-    self.open_map_button.pack(side=tk.LEFT, padx=5)
-    self.open_map_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'open_map'))
-    self.open_map_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['open_map'] = 'Открыть карту в новом окне Chrome'
-    
-    # Кнопки перемещения
-    self.move_top_button = Button(self.bottom_frame, text="↑↑", font=self.font, command=lambda: self.move_camera('top'), width=5)
-    self.move_top_button.pack(side=tk.LEFT, padx=5)
-    self.move_top_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'move_top'))
-    self.move_top_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['move_top'] = ''
-    
-    self.arrow_up_button = Button(self.bottom_frame, text="↑", font=self.font, command=lambda: self.move_camera('up'), width=5)
-    self.arrow_up_button.pack(side=tk.LEFT, padx=5)
-    self.arrow_up_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'move_up'))
-    self.arrow_up_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['move_up'] = ''
-    
-    self.arrow_down_button = Button(self.bottom_frame, text="↓", font=self.font, command=lambda: self.move_camera('down'), width=5)
-    self.arrow_down_button.pack(side=tk.LEFT, padx=5)
-    self.arrow_down_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'move_down'))
-    self.arrow_down_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['move_down'] = ''
-    
-    self.move_bottom_button = Button(self.bottom_frame, text="↓↓", font=self.font, command=lambda: self.move_camera('bottom'), width=5)
-    self.move_bottom_button.pack(side=tk.LEFT, padx=5)
-    self.move_bottom_button.bind("<Enter>", lambda e: self.show_tooltip(e, 'move_bottom'))
-    self.move_bottom_button.bind("<Leave>", self.hide_tooltip)
-    self.tooltip_texts['move_bottom'] = ''
-    
-    # Скрываем кнопки перемещения по умолчанию
-    self.move_top_button.pack_forget()
-    self.arrow_up_button.pack_forget()
-    self.arrow_down_button.pack_forget()
-    self.move_bottom_button.pack_forget()
-    
-    # Привязка события ресайза
-    self.bind("<Configure>", self.on_resize)
-    
-    # Загрузка списка камер
-    self.update_camera_list()
-
+# сохранение грида
 def save_config(self):
+    current_group = next((g for g in self.groups if g.get("current", False)), None)
+    if current_group:
+        current_grid = [cell.cam["link"] if cell.cam else None for cell in self.cells]
+        current_group["grid"] = compact_grid(self, current_grid)
+    self.config["groups"] = self.groups
+    self.config["cams"] = self.cams
+    self.config["period"] = self.period // 1000
     try:
         with open("config.json", "w", encoding="utf-8") as f:
             json.dump(self.config, f, ensure_ascii=False, indent=2)
@@ -431,20 +334,270 @@ def save_config(self):
     except Exception as e:
         logger.error(f"[{time.strftime('%H:%M:%S')}] Error saving config: {str(e)}")
         messagebox.showerror("Ошибка", "Не удалось сохранить конфигурацию")
+    
+# отрисовка формы
+def ui_main_render(self):
+    self.title("Видеонаблюдение")
+    screen_width = self.winfo_screenwidth()
+    screen_height = self.winfo_screenheight() - 50
+    self.geometry(f"{screen_width - 10}x{screen_height - 15}+0+0")
+    
+    self.cell_width = (screen_width - 10 - 300) // 3
+    self.cell_height = (screen_height - 15) // 3
+    
+    nocam_img = Image.open(resource_path("resource/nocam.png"))
+    nocam_img = nocam_img.resize((self.cell_width, self.cell_height), Image.LANCZOS)
+    self.nocam_photo = ImageTk.PhotoImage(nocam_img)
+    
+    noconnect_img = Image.open(resource_path("resource/noconnect.png"))
+    noconnect_img = nocam_img.resize((self.cell_width, self.cell_height), Image.LANCZOS)
+    self.noconnect_photo = ImageTk.PhotoImage(noconnect_img)
+    
+    checked_img = Image.open(resource_path("resource/ui-check-box.png"))
+    checked_img = checked_img.resize((24, 24), Image.LANCZOS)
+    self.checked_photo = ImageTk.PhotoImage(checked_img)
+    
+    unchecked_img = Image.open(resource_path("resource/ui-check-box-uncheck.png"))
+    unchecked_img = unchecked_img.resize((24, 24), Image.LANCZOS)
+    self.unchecked_photo = ImageTk.PhotoImage(unchecked_img)
+    
+    arrow_up_img = Image.open(resource_path("resource/arrow-up.png"))
+    arrow_up_img = arrow_up_img.resize((24, 24), Image.LANCZOS)
+    self.arrow_up_photo = ImageTk.PhotoImage(arrow_up_img)
+    
+    arrow_down_img = Image.open(resource_path("resource/arrow-down.png"))
+    arrow_down_img = arrow_down_img.resize((24, 24), Image.LANCZOS)
+    self.arrow_down_photo = ImageTk.PhotoImage(arrow_down_img)
+    
+    arrow_top_img = Image.open(resource_path("resource/arrow-top.png"))
+    arrow_top_img = arrow_top_img.resize((24, 24), Image.LANCZOS)
+    self.arrow_top_photo = ImageTk.PhotoImage(arrow_top_img)
+    
+    arrow_bottom_img = Image.open(resource_path("resource/arrow-bottom.png"))
+    arrow_bottom_img = arrow_bottom_img.resize((24, 24), Image.LANCZOS)
+    self.arrow_bottom_photo = ImageTk.PhotoImage(arrow_bottom_img)
+    
+    # Загрузка и очистка конфигурации
+    self.config = clean_config_data(self)
+    self.cams = self.config.get("cams", [])
+    self.groups = self.config.get("groups", [])
+    self.period = self.config.get("period", 1) * 1000
+    if self.period not in [1000, 2000, 4000]:
+        logger.warning(f"[{time.strftime('%H:%M:%S')}] Invalid period {self.period // 1000} sec in config. Setting to 1 sec.")
+        self.period = 1000
+    self.original_period = self.period
+    self.selected_camera = None
+    self.drivers = []
+    self.update_frames_id = None
+    self.is_editing_structure = False
+    self.tooltip = None
+    self.tooltip_texts = {
+        'move_top': '',
+        'move_up': '',
+        'move_down': '',
+        'move_bottom': ''
+    }
+    self.full_update = True
+    self.modal_window = None
+    self.modal_name_label = None
+    self.modal_image_label = None
+    self.modal_photo = None
+    self.modal_image_size = None
+    self.modal_cell_index = None
+    self.original_pil_images = [None] * 9
+    
+    style = ttk.Style()
+    style.configure("Custom.TCombobox", padding=(5, 2, 5, 2))
+    
+    left_frame = tk.Frame(self, width=300)
+    left_frame.pack(side=tk.LEFT, fill=tk.Y)
+    
+    self.tree = ttk.Treeview(left_frame, show="tree")
+    self.tree.pack(expand=True, fill=tk.BOTH, padx=3, pady=3)
+    self.update_camera_list()
+    self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
+    
+    self.tree_buttons_frame = tk.Frame(left_frame)
+    self.tree_buttons_frame.pack(fill=tk.X, padx=3, pady=3)
+    self.tree_buttons_frame.pack_forget()
+    
+    self.move_top_button = Button(
+        self.tree_buttons_frame,
+        image=self.arrow_top_photo,
+        command=self.move_top,
+        state=tk.DISABLED
+    )
+    self.move_top_button.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 5))
+    self.move_top_button.bind("<Enter>", lambda event: self.show_tooltip(event, 'move_top'))
+    self.move_top_button.bind("<Leave>", self.hide_tooltip)
+    
+    self.arrow_up_button = Button(
+        self.tree_buttons_frame,
+        image=self.arrow_up_photo,
+        command=self.move_up,
+        state=tk.DISABLED
+    )
+    self.arrow_up_button.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(5, 5))
+    self.arrow_up_button.bind("<Enter>", lambda event: self.show_tooltip(event, 'move_up'))
+    self.arrow_up_button.bind("<Leave>", self.hide_tooltip)
+    
+    self.arrow_down_button = Button(
+        self.tree_buttons_frame,
+        image=self.arrow_down_photo,
+        command=self.move_down,
+        state=tk.DISABLED
+    )
+    self.arrow_down_button.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(5, 5))
+    self.arrow_down_button.bind("<Enter>", lambda event: self.show_tooltip(event, 'move_down'))
+    self.arrow_down_button.bind("<Leave>", self.hide_tooltip)
+    
+    self.move_bottom_button = Button(
+        self.tree_buttons_frame,
+        image=self.arrow_bottom_photo,
+        command=self.move_bottom,
+        state=tk.DISABLED
+    )
+    self.move_bottom_button.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(5, 0))
+    self.move_bottom_button.bind("<Enter>", lambda event: self.show_tooltip(event, 'move_bottom'))
+    self.move_bottom_button.bind("<Leave>", self.hide_tooltip)
+    
+    self.edit_structure_button = Button(
+        left_frame,
+        text="Изменить\nструктуру",
+        font=Font(family="Arial", size=11),
+        command=lambda: toggle_structure_edit(self),
+        width=20
+    )
+    self.edit_structure_button.pack(fill=tk.X, padx=3, pady=3)
+    
+    self.right_frame = tk.Frame(self)
+    self.right_frame.pack(side=tk.RIGHT, expand=True, fill=tk.BOTH)
+    
+    self.top_frame = tk.Frame(self.right_frame, relief="sunken", borderwidth=2)
+    self.top_frame.pack(side=tk.TOP, fill=tk.X, pady=5)
+    
+    controls_frame = tk.Frame(self.top_frame)
+    controls_frame.pack(anchor="center")
+    
+    self.add_camera_button = Button(
+        controls_frame,
+        text="Добавить камеру",
+        font=Font(family="Arial", size=11),
+        command=lambda: add_camera(self),
+        width=14
+    )
+    self.add_camera_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    self.edit_camera_button = Button(
+        controls_frame,
+        text="Изменить камеру",
+        font=Font(family="Arial", size=11),
+        command=lambda: edit_camera(self),
+        width=14,
+        state=tk.DISABLED
+    )
+    self.edit_camera_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    self.delete_camera_button = Button(
+        controls_frame,
+        text="Удалить камеру",
+        font=Font(family="Arial", size=11),
+        command=lambda: delete_camera(self),
+        width=14,
+        state=tk.DISABLED
+    )
+    self.delete_camera_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    self.edit_group_button = Button(
+        controls_frame,
+        text="Изменить группу",
+        font=Font(family="Arial", size=11),
+        command=lambda: edit_group(self),
+        width=14
+    )
+    self.edit_group_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    self.reload_button = Button(
+        controls_frame,
+        text="Перезагрузить",
+        font=Font(family="Arial", size=11),
+        command=self.reload_drivers,
+        width=14
+    )
+    self.reload_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    
+    self.open_map_button = Button(
+        controls_frame,
+        text="Карта",
+        font=Font(family="Arial", size=11),
+        command=open_ufanet_map,
+        width=8
+    )
+    self.open_map_button.pack(side=tk.LEFT, padx=5, pady=3)
+    
+    self.open_set_button = Button(
+        controls_frame,
+        text="Пароли",
+        font=Font(family="Arial", size=11),
+        command=lambda: self._open_password_window(),
+        width=8
+    )
+    self.open_set_button.pack(side=tk.LEFT, padx=5, pady=3)
 
-def update_camera_list(self):
-    self.tree.delete(*self.tree.get_children())
-    for group in self.groups:
-        group_name = group.get("name", "Группа")
-        group_item = self.tree.insert("", "end", text=group_name, open=True)
-        grid = group.get("grid", [None] * 9)
-        for link in grid:
-            if link:
-                for cam in self.cams:
-                    if cam["link"] == link:
-                        self.tree.insert(group_item, "end", text=cam["street"])
-                        break
+    
+    self.camera_frame = tk.Frame(self.right_frame, relief="sunken", borderwidth=2)
+    self.camera_frame.pack(expand=True, fill=tk.BOTH)    
 
+
+# настройка дерева    
+def toggle_structure_edit(self):
+    if not self.is_editing_structure:
+        self.is_editing_structure = True
+        self.edit_structure_button.config(text="Сохранить\nизменения")
+        for widget in self.top_frame.winfo_children():
+            for child in widget.winfo_children():
+                child.configure(state='disabled')
+        if self.update_frames_id:
+            self.after_cancel(self.update_frames_id)
+        self.set_frame_rate(3000)  # 1 кадр в 3 секунды в режиме редактирования
+        self.tree_buttons_frame.pack(fill=tk.X, padx=3, pady=3, before=self.edit_structure_button)
+        if self.tree.selection():
+            self.on_tree_select(None)  # Обновить состояние кнопок
+        else:
+            self.move_top_button.config(state=tk.DISABLED)
+            self.arrow_up_button.config(state=tk.DISABLED)
+            self.arrow_down_button.config(state=tk.DISABLED)
+            self.move_bottom_button.config(state=tk.DISABLED)
+            self.tooltip_texts.update({
+                'move_top': '',
+                'move_up': '',
+                'move_down': '',
+                'move_bottom': ''
+            })
+    else:
+        self.is_editing_structure = False
+        self.edit_structure_button.config(text="Изменить\nструктуру")
+        for widget in self.top_frame.winfo_children():
+            for child in widget.winfo_children():
+                child.configure(state='normal')
+        self.tree_buttons_frame.pack_forget()
+        self.move_top_button.config(state=tk.DISABLED)
+        self.arrow_up_button.config(state=tk.DISABLED)
+        self.arrow_down_button.config(state=tk.DISABLED)
+        self.move_bottom_button.config(state=tk.DISABLED)
+        self.hide_tooltip()  # Скрываем подсказку при выходе из режима редактирования
+        selected_rate = self.frame_rate_combobox.get()
+        period_map = {"Кадр в 1 сек": 1000, "Кадр в 2 сек": 2000, "Кадр в 4 сек": 4000}
+        new_period = period_map.get(selected_rate, 1000)
+        if new_period != self.period:
+            self.period = new_period
+            self.config["period"] = self.period // 1000
+            save_config(self)
+        if self.update_frames_id:
+            self.after_cancel(self.update_frames_id)
+        self.update_frames_id = self.after(self.period, self.update_frames)    
+        
 # добавление камеры
 def add_camera(self):
     if self.update_frames_id:
@@ -587,8 +740,15 @@ def edit_camera(self):
                 if i < len(current_grid) and current_grid[i] == new_link:
                     self.cells[i].cam = self.selected_camera
                     self.cells[i].update_display()
-                    break
-            
+                    driver = self.drivers[i]
+                    if driver:
+                        driver.get(new_link)
+                        driver.refresh()
+                        try:
+                            WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "ModalBodyPlayer")))
+                        except Exception as e:
+                            logger.error(f"[{time.strftime('%H:%M:%S')}] Error reloading driver for cell {i}: {str(e)}")
+                            
 # удаление камеры
 def delete_camera(self):
     if not self.selected_camera:
@@ -620,6 +780,7 @@ def delete_camera(self):
     self.load_current_group_to_cells()  # Синхронизируем ячейки с новым grid
     save_config(self)
     self.update_camera_list()
+    self.start_load_group_to_drivers()
     
 # редактирование групп
 def edit_group(self):

@@ -172,18 +172,7 @@
     }
   ],
   "period": 2,
-  "login_attempts": [
-    {
-      "user": "Администратор",
-      "timestamp": "2025-11-10T21:08:39.550454",
-      "success": false
-    },
-    {
-      "user": "Администратор",
-      "timestamp": "2025-11-10T21:08:21.658125",
-      "success": false
-    }
-  ],
+  "login_attempts": [],
   "admin_password": "ee79976c9380d5e337fc1c095ece8c8f22f91f306ceeb161fa51fecede2c4ba1",
   "user_password": "556d7dc3a115356350f1f9910b1af1ab0e312d4b3e4fc788d2da63668f36d017",
   "user_password_timestamp": "XUJXW09EQkptQzFRQ19BXUhRWkxBRVZuQ1E=",

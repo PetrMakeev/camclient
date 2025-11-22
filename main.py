@@ -11,6 +11,7 @@ from PIL import Image, ImageTk
 import io
 import numpy as np
 
+
 from main_app import MainApp
 
 # Добавлено для проверки мьютекса (запрет запуска второй копии)

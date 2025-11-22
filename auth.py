@@ -132,7 +132,7 @@ class ChangePasswordWindow(tk.Toplevel):
         # Проверка паролей пользователя
         if user_password and user_password_confirm and user_password != user_password_confirm:
             self.user_password_entry.config(bg="#FF0000")
-            self.user_password_confirm_entry.config(bg="#FFFFFF")
+            self.user_password_confirm_entry.config(bg="#FF0000")
         else:
             self.user_password_entry.config(bg="#FFFFFF")
             self.user_password_confirm_entry.config(bg="#FFFFFF")
@@ -221,11 +221,10 @@ class ChangePasswordWindow(tk.Toplevel):
         """Завершение только окна смены пароля"""
         self.destroy()  # Изменено: только destroy этого окна, без закрытия parent и sys.exit()
 
-class IntroWindow(Toplevel):
+class IntroWindow(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("Авторизация")
-        self.transient(parent)
+        self.title("Вход в приложение")
         
         # Размер окна
         window_width = 300
@@ -237,10 +236,10 @@ class IntroWindow(Toplevel):
         self.geometry(f"{window_width}x{window_height}+{x}+{y}")
         
         self.font = Font(family="Arial", size=11)
-        self.parent = parent
-        self.login_attempts_count = 0
-        self.tooltip = None
+        self.login_attempts_count = 0  # Счётчик попыток входа
+        self.parent = parent  # Сохраняем ссылку на родительское окно (MainApp)
         
+        # Основной фрейм
         self.main_frame = tk.Frame(self)
         self.main_frame.pack(expand=True, fill=tk.BOTH, padx=10, pady=10)
         
@@ -252,7 +251,7 @@ class IntroWindow(Toplevel):
         
         # Поле пароля
         Label(self.main_frame, text="Пароль:", font=self.font).pack(anchor="w", padx=5, pady=5)
-        self.password_entryfca = Entry(self.main_frame, font=self.font, show="*")
+        self.password_entry = Entry(self.main_frame, font=self.font, show="*")
         self.password_entry.pack(fill=tk.X, padx=5, pady=5)
         self.password_entry.bind("<Return>", lambda event: self.on_ok())  # Привязка Enter
         
@@ -283,10 +282,6 @@ class IntroWindow(Toplevel):
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.info(f"[{time.strftime('%H:%M:%S')}] config.json not found or corrupted: {str(e)}. Creating default config.")
             config = {"cams": [], "groups": [], "period": 1, "admin_password": None, "user_password": None, "login_attempts": [], "user_password_timestamp": None}
-        # Добавлено: установка дефолтного web_server_url, если отсутствует
-        if "web_server_url" not in config:
-            config["web_server_url"] = "http://localhost:5000"
-            logger.info(f"[{time.strftime('%H:%M:%S')}] Added default web_server_url to config.")
         return config
 
     def save_config(self):
